@@ -846,7 +846,7 @@
 
     <div class="section-head"><h2>Movimenti</h2></div>
     <div class="card"><div class="rows" id="savRows"></div></div>
-    <p class="note">Quando un mese finisce, l'app ti chiede dove mettere il saldo che non hai speso: su carta, in contanti o un po' e un po'. Tocca un avanzo per cambiare la divisione. Entrano anche le cifre delle categorie segnate come risparmio (come "Risparmio"): puoi cambiarlo toccando l'icona di una categoria. Tocca un prelievo o un versamento per eliminarlo.</p>
+    <p class="note">Quando un mese finisce, il saldo che non hai speso entra da solo nei risparmi: in contanti vanno le entrate in contanti meno le spese pagate in contanti, il resto va sulla carta (le spese senza metodo contano sulla carta). Tocca un avanzo per cambiare la divisione. Entrano anche le cifre delle categorie segnate come risparmio (come "Risparmio"): puoi cambiarlo toccando l'icona di una categoria. Tocca un prelievo o un versamento per eliminarlo.</p>
   </section>
 </div>
 
@@ -1431,13 +1431,11 @@
     } else if (over) { cls = 'danger'; html = `<span>⚠️ Attenzione: hai superato il saldo di ${fmtEUR(-r)}</span>`; }
     else if (r === 0) html = '<span>🧮 Hai usato tutto il saldo del mese</span>';
     else if (curMonth < monthKey()) {
-      const a = data.savings.alloc[curMonth], cash = Math.min(r, a || 0);
-      html = a === undefined
-        ? `<span>🐷 Mese chiuso: ${fmtEUR(r)} non spesi da mettere nei risparmi</span><button class="mini-btn" id="allocNow">Scegli dove</button>`
-        : `<span>🐷 Mese chiuso: ${fmtEUR(r)} nei risparmi (💳 ${fmtEUR(r - cash)} · 💵 ${fmtEUR(cash)})</span><button class="mini-btn" id="allocNow">Cambia</button>`;
+      const cash = cashOf(curMonth);
+      html = `<span>🐷 Mese chiuso: ${fmtEUR(r)} nei risparmi (💳 ${fmtEUR(r - cash)} · 💵 ${fmtEUR(cash)})</span><button class="mini-btn" id="allocNow">Cambia</button>`;
     }
     else if (curMonth > monthKey()) html = `<span>💡 Hai speso il ${fmtPct(s / t * 100)} del saldo: ti restano ${fmtEUR(r)}</span>`;
-    else html = `<span>💡 Hai speso il ${fmtPct(s / t * 100)} del saldo: ti restano ${fmtEUR(r)}, che a fine mese andranno nei risparmi</span>`;
+    else html = `<span>💡 Hai speso il ${fmtPct(s / t * 100)} del saldo: ti restano ${fmtEUR(r)} (💳 ${fmtEUR(r - cashOf(curMonth))} · 💵 ${fmtEUR(cashOf(curMonth))}), che a fine mese andranno da soli nei risparmi</span>`;
     st.className = 'status ' + cls;
     st.innerHTML = html;
     $('#allocNow')?.addEventListener('click', () => openAllocSheet(curMonth));
@@ -2504,11 +2502,18 @@
     }
     return { carta: round2(carta), contanti: round2(contanti) };
   }
-  // Mesi finiti con un avanzo non ancora messo nei risparmi: si aspetta la scelta carta / contanti
-  function pendingAlloc() {
-    initAlloc();
-    const now = monthKey();
-    return Object.keys(data.months).sort().filter(k => k < now && leftover(k) > 0 && data.savings.alloc[k] === undefined);
+  // Avanzo calcolato da solo: in contanti restano le entrate in contanti meno le spese pagate in contanti,
+  // tutto il resto (spese pagate con carta o senza metodo) conta sulla carta
+  function autoCash(k) {
+    const m = data.months[k], rem = leftover(k);
+    if (!m || !(rem > 0)) return 0;
+    const cashSpent = (m.log || []).filter(e => e.cat && e.pay === 'contanti').reduce((a, e) => a + e.amount, 0);
+    return Math.min(rem, Math.max(0, round2(incomeOf('contanti', m) - cashSpent)));
+  }
+  // Parte dell'avanzo in contanti: quella cambiata a mano, se c'è, altrimenti quella calcolata
+  function cashOf(k) {
+    const a = data.savings.alloc[k];
+    return a === undefined ? autoCash(k) : Math.min(leftover(k), a);
   }
   // Prima apertura con questa versione: gli avanzi dei mesi già chiusi restano sulla carta, come prima
   function initAlloc() {
@@ -2530,9 +2535,9 @@
       const m = data.months[k];
       const cs = savedInCatsSplit(m);
       if (cs.carta + cs.contanti > 0) list.push({ k, date: k < now ? lastDay(k) : todayISO(), ...parts(cs.carta, cs.contanti), label: `Messi da parte ${aMonth(k)}`, sub: `Categorie risparmio · ${monthLabel(k)}` });
-      const rem = k < now ? leftover(k) : 0, a = data.savings.alloc[k];
-      if (rem > 0 && a !== undefined) {    // se manca la scelta, l'avanzo non è ancora nei risparmi
-        const cash = Math.min(rem, a);
+      const rem = k < now ? leftover(k) : 0;
+      if (rem > 0) {                       // l'avanzo entra da solo, diviso tra carta e contanti
+        const cash = cashOf(k);
         list.push({ alloc: k, date: lastDay(k), ...parts(rem - cash, cash), label: `Avanzo di ${monthOnly(k)}`, sub: `Saldo non speso · ${monthLabel(k)}` });
       }
     }
@@ -2578,20 +2583,12 @@
     document.querySelectorAll('#tab-savings [data-sv="out"]').forEach(b => { b.disabled = L[b.dataset.w] <= 0; });
     $('#savTr').disabled = L.carta <= 0 && L.contanti <= 0;
 
-    const pend = pendingAlloc();
-    $('#savPending').innerHTML = pend.length ? `
-      <div class="pending-box">
-        <b>🐷 ${pend.length === 1 ? `Avanzo di ${monthOnly(pend[0])} da sistemare` : `${pend.length} avanzi da sistemare`}</b>
-        ${pend.map(k => `${monthLabel(k)}: <b style="display:inline;font-size:inherit">${fmtEUR(leftover(k))}</b>`).join(' · ')}
-        <div style="font-size:13px;color:var(--muted);margin-top:4px">Non sono ancora nei risparmi: scegli se metterli su carta, in contanti o un po' e un po'.</div>
-        <button class="btn primary" id="savAlloc">Scegli dove metterli</button>
-      </div>` : '';
-    $('#savAlloc')?.addEventListener('click', () => openAllocSheet(pend[0]));
+    $('#savPending').innerHTML = '';
 
     const now = monthKey(), m = data.months[now];
-    const rem = m ? round2(m.saldo - spentOf(m)) : 0;
+    const rem = m ? round2(m.saldo - spentOf(m)) : 0, nowCash = cashOf(now);
     $('#savNext').innerHTML = rem > 0
-      ? `⏳ Se non spendi altro, a fine ${monthOnly(now)} avanzeranno <b>${fmtEUR(rem)}</b>: ti chiederò se metterli su carta o in contanti`
+      ? `⏳ Se non spendi altro, a fine ${monthOnly(now)} entreranno da soli <b>${fmtEUR(rem)}</b>: 💳 ${fmtEUR(rem - nowCash)} su carta e 💵 ${fmtEUR(nowCash)} in contanti`
       : m && m.saldo > 0 ? `⏳ Hai già usato tutto il saldo di ${monthOnly(now)}: a fine mese non entrerà nulla`
       : `⏳ Inserisci il saldo di ${monthOnly(now)}: a fine mese quello che avanza entrerà qui`;
 
@@ -2753,15 +2750,14 @@
   function openAllocSheet(k) {
     const rem = leftover(k);
     if (!(rem > 0)) return;
-    const m = data.months[k], cur = data.savings.alloc[k], first = cur === undefined;
-    // proposta: i contanti che dovrebbero esserti rimasti (entrate in contanti − spese pagate in contanti)
+    const m = data.months[k], manual = data.savings.alloc[k] !== undefined;
     const cashSpent = round2((m.log || []).filter(e => e.cat && e.pay === 'contanti').reduce((a, e) => a + e.amount, 0));
-    const guess = Math.min(rem, Math.max(0, round2(incomeOf('contanti', m) - cashSpent)));
-    let cash = first ? guess : Math.min(rem, cur);
+    const auto = autoCash(k);
+    let cash = cashOf(k);
     openSheet(`
-      <h3>🐷 ${first ? `Fine di ${monthLabel(k)}` : `Avanzo di ${monthLabel(k)}`}</h3>
-      <p>${first ? 'Ti sono rimasti' : 'Hai risparmiato'} <b>${fmtEUR(rem)}</b> non spesi. Dove li metti nei risparmi?
-        <br><small>Nel mese avevi 💳 ${fmtEUR(incomeOf('carta', m))} sulla carta e 💵 ${fmtEUR(incomeOf('contanti', m))} in contanti${cashSpent > 0 ? `; hai pagato 💵 ${fmtEUR(cashSpent)} in contanti` : ''}.</small></p>
+      <h3>🐷 Avanzo di ${monthLabel(k)}</h3>
+      <p>Hai risparmiato <b>${fmtEUR(rem)}</b> non spesi. ${manual ? 'La divisione l\'hai scelta tu.' : 'L\'app li ha divisi da sola in base a come hai pagato.'}
+        <br><small>Nel mese avevi 💳 ${fmtEUR(incomeOf('carta', m))} sulla carta e 💵 ${fmtEUR(incomeOf('contanti', m))} in contanti; hai pagato 💵 ${fmtEUR(cashSpent)} in contanti, il resto conta sulla carta. Divisione automatica: 💳 ${fmtEUR(rem - auto)} · 💵 ${fmtEUR(auto)}.</small></p>
       <div class="seg alloc-quick" id="alQuick">
         <button type="button" data-all="carta">💳 Tutto su carta</button>
         <button type="button" data-all="contanti">💵 Tutto contanti</button>
@@ -2773,9 +2769,10 @@
       </div>
       <input type="range" class="alloc-range" style="--c:var(--success)" id="alR" min="0" max="${rem}" step="0.01" aria-label="Quanto mettere in contanti">
       <div class="sheet-actions">
-        <button class="btn" data-close>${first ? 'Più tardi' : 'Annulla'}</button>
-        <button class="btn primary" id="alOk">Metti nei risparmi</button>
-      </div>`);
+        <button class="btn" data-close>Annulla</button>
+        <button class="btn primary" id="alOk">Salva</button>
+      </div>
+      ${manual ? '<button class="btn" id="alAuto" style="width:100%;margin-top:10px">↺ Torna alla divisione automatica</button>' : ''}`);
     const fC = $('#alC'), fX = $('#alX'), fR = $('#alR');
     const half = round2(rem / 2);
     const show = skip => {
@@ -2799,24 +2796,36 @@
     [fX, fC].forEach(f => f.addEventListener('blur', () => show()));
     fR.addEventListener('input', () => { cash = Number(fR.value); show(fR); });
     $('#alOk').addEventListener('click', () => {
-      data.savings.alloc[k] = round2(cash);
+      // se coincide con quella automatica non si salva nulla: resta automatica
+      if (Math.abs(round2(cash) - auto) < 0.005) delete data.savings.alloc[k];
+      else data.savings.alloc[k] = round2(cash);
       commit(); closeSheet(); refresh();
       toast(`${fmtEUR(rem)} nei risparmi: 💳 ${fmtEUR(rem - cash)} · 💵 ${fmtEUR(cash)}`);
-      const next = first && pendingAlloc()[0];
-      if (next) setTimeout(() => openAllocSheet(next), 450);
+    });
+    $('#alAuto')?.addEventListener('click', () => {
+      delete data.savings.alloc[k];
+      commit(); closeSheet(); refresh();
+      toast(`Divisione automatica: 💳 ${fmtEUR(rem - auto)} · 💵 ${fmtEUR(auto)}`);
     });
   }
-  // All'apertura (e quando cambia il mese con l'app aperta) chiede dove mettere gli avanzi dei mesi finiti
+  // All'apertura (e quando cambia il mese con l'app aperta) avvisa degli avanzi entrati da soli nei risparmi
   let allocCheckedMonth = null;
-  function checkPendingAlloc() {
+  function announceClosedMonths(since) {
     initAlloc();
-    allocCheckedMonth = monthKey();
-    const p = pendingAlloc();
-    if (p.length && !sheet.classList.contains('open')) openAllocSheet(p[0]);
-    else if (p.length) renderSavings();
+    const now = monthKey();
+    allocCheckedMonth = now;
+    if (!since || since >= now) return;
+    const ks = Object.keys(data.months).sort().filter(k => k >= since && k < now && leftover(k) > 0);
+    if (!ks.length) return;
+    const rem = round2(ks.reduce((a, k) => a + leftover(k), 0)), cash = round2(ks.reduce((a, k) => a + cashOf(k), 0));
+    toast(`🐷 ${ks.length === 1 ? `Fine di ${monthOnly(ks[0])}` : 'Mesi chiusi'}: ${fmtEUR(rem)} nei risparmi (💳 ${fmtEUR(rem - cash)} · 💵 ${fmtEUR(cash)})`);
+    renderSummary(); renderSavings();
   }
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && allocCheckedMonth && allocCheckedMonth !== monthKey()) setTimeout(checkPendingAlloc, 400);
+    if (document.hidden || !allocCheckedMonth || allocCheckedMonth === monthKey()) return;
+    const since = allocCheckedMonth;
+    prefs.lastOpenMonth = monthKey(); savePrefs();
+    setTimeout(() => announceClosedMonths(since), 400);
   });
 
   function openMoveSheet(id) {
@@ -3332,10 +3341,11 @@
   renderSummary();
   renderRecurring();
   setTab(['moves', 'charts', 'report', 'savings'].includes(prefs.tab) ? prefs.tab : 'budget');
-  // Mesi finiti con un avanzo: chiede se metterlo nei risparmi su carta, in contanti o diviso
+  // Mesi finiti dall'ultima apertura: l'avanzo è già nei risparmi (carta e contanti), lo si dice con un avviso
+  const prevOpenMonth = prefs.lastOpenMonth;
   prefs.lastOpenMonth = monthKey();
   savePrefs();
-  setTimeout(checkPendingAlloc, 800);
+  setTimeout(() => announceClosedMonths(prevOpenMonth), 800);
   if (document.fonts) document.fonts.ready.then(() => { chart && chart.update(); chart2 && chart2.update(); chart3 && chart3.update(); });
   saveLocal();
   updateBackupLabel();
