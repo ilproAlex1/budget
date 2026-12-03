@@ -148,6 +148,9 @@
   .hero.neg .hero-big { background: none; -webkit-text-fill-color: #FF8A80; color: #FF8A80; }
   .neg-badge { display: none; font-size: 12px; font-weight: 800; background: #fff; color: #D22B33; padding: 3px 8px; border-radius: 99px; margin-left: 8px; vertical-align: middle; letter-spacing: 0; text-transform: none; }
   .hero.neg .neg-badge { display: inline-block; }
+  .inc-left { margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .inc-left b { font-weight: 800; }
+  .inc-left.neg b { color: #FF8A80; }
   .hero-bar { height: 10px; border-radius: 99px; background: rgba(242,207,107,.16); overflow: hidden; }
   .hero-bar span { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #B8862B, #F2CF6B); transition: width .45s cubic-bezier(.2,.8,.2,1), background .3s; }
   .hero.neg .hero-bar span { background: #FF8A80; }
@@ -653,6 +656,7 @@
           </div>
           <button class="inc-add" data-inc-add="carta" title="Aggiungi soldi ricevuti sulla carta" aria-label="Aggiungi soldi ricevuti sulla carta">+</button>
         </div>
+        <div class="p inc-left" id="leftCarta"></div>
       </div>
       <div class="stat stat-input">
         <label class="k" for="contantiInput">💵 Contanti</label>
@@ -663,6 +667,7 @@
           </div>
           <button class="inc-add" data-inc-add="contanti" title="Aggiungi soldi ricevuti in contanti" aria-label="Aggiungi soldi ricevuti in contanti">+</button>
         </div>
+        <div class="p inc-left" id="leftContanti"></div>
       </div>
       <div class="stat">
         <div class="k">Saldo del mese</div>
@@ -833,6 +838,7 @@
       </div>
     </div>
     <button class="link-btn" id="savTr">⇄ Sposta soldi tra carta e contanti</button>
+    <button class="link-btn" id="savFix" style="margin-top:0">✎ Riallinea con la banca</button>
     <div class="info-box" id="savNext"></div>
     <div class="tiles" id="savTiles"></div>
 
@@ -976,7 +982,7 @@
         // registro dei movimenti con data: { id, t, amount (variazione), cat | inc, note }
         const log = (Array.isArray(m.log) ? m.log : [])
           .filter(e => e && Number(e.amount) && Number(e.t) > 0 && (typeof e.cat === 'string' || e.inc === 'carta' || e.inc === 'contanti'))
-          .map(e => ({ id: String(e.id || uid()), t: Number(e.t), amount: round2(Number(e.amount)), ...(e.cat ? { cat: e.cat } : { inc: e.inc }), ...(e.pay === "carta" || e.pay === "contanti" ? { pay: e.pay } : {}), ...(e.note ? { note: String(e.note).slice(0, 60) } : {}) }));
+          .map(e => ({ id: String(e.id || uid()), t: Number(e.t), amount: round2(Number(e.amount)), ...(e.cat ? { cat: e.cat } : { inc: e.inc }), ...(e.pay === "carta" || e.pay === "contanti" ? { pay: e.pay } : {}), ...(e.note ? { note: String(e.note).slice(0, 60) } : {}), ...(e.ref && e.cat ? { ref: true } : {}) }));
         months[k] = { saldo: round2(carta + contanti), carta, contanti, spese, applied: Array.isArray(m.applied) ? m.applied.filter(x => typeof x === 'string') : [], log };
       }
     }
@@ -990,11 +996,12 @@
       months,
       savings: {
         moves: (s.savings && Array.isArray(s.savings.moves) ? s.savings.moves : [])
-          .filter(m => m && (m.type === 'in' || m.type === 'out' || m.type === 'tr') && Number(m.amount) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(m.date))
+          .filter(m => m && (m.type === 'in' || m.type === 'out' || m.type === 'tr' || m.type === 'adj') && (m.type === 'adj' ? Number(m.amount) !== 0 && isFinite(Number(m.amount)) : Number(m.amount) > 0) && /^\d{4}-\d{2}-\d{2}$/.test(m.date))
           .map(m => ({
             id: String(m.id || uid()), type: m.type, amount: round2(Number(m.amount)), date: m.date,
             note: String(m.note || '').slice(0, 60),
             toMonth: /^\d{4}-\d{2}$/.test(m.toMonth) ? m.toMonth : null,
+            ...(m.type === 'adj' && Number(m.to) >= 0 ? { to: round2(Number(m.to)) } : {}),
             // dove: "carta" o "contanti" (per uno spostamento è la destinazione); i movimenti di prima erano sulla carta
             where: m.where === 'contanti' ? 'contanti' : 'carta',
           })),
@@ -1075,7 +1082,7 @@
   // ---------- Registro dei movimenti (giorno e ora di ogni entrata e uscita) ----------
   function logMove(m, e) {   // e: { cat | inc, amount: variazione della cifra, note, pay: "carta"|"contanti" }
     if (!m || !e.amount || Math.abs(e.amount) < 0.005) return;
-    (m.log || (m.log = [])).push({ id: uid(), t: Date.now(), amount: round2(e.amount), ...(e.cat ? { cat: e.cat } : { inc: e.inc }), ...(e.pay ? { pay: e.pay } : {}), ...(e.note ? { note: e.note } : {}) });
+    (m.log || (m.log = [])).push({ id: uid(), t: Date.now(), amount: round2(e.amount), ...(e.cat ? { cat: e.cat } : { inc: e.inc }), ...(e.pay ? { pay: e.pay } : {}), ...(e.note ? { note: e.note } : {}), ...(e.ref ? { ref: true } : {}) });
   }
   // Mentre si scrive in un campo (o si muove uno slider) si ricorda la cifra di partenza;
   // quando si conferma si registra un solo movimento con la differenza.
@@ -1413,6 +1420,12 @@
 
     $('#hero').classList.toggle('neg', over);
     $('#remainBig').textContent = fmtSigned(r);
+    // quanto resta su carta e in contanti (spese e rimborsi compresi), dentro i riquadri delle entrate
+    const ls = leftSplit(curMonth), show = t > 0 || s > 0;
+    [['#leftCarta', ls.carta], ['#leftContanti', ls.contanti]].forEach(([id, v]) => {
+      $(id).innerHTML = show ? `Rimasti <b>${fmtSigned(v)}</b>` : '';
+      $(id).classList.toggle('neg', show && v < 0);
+    });
     $('#sumSpent').textContent = fmtEUR(s);
     $('#sumSpentPct').textContent = t > 0 ? fmtPct(s / t * 100) + ' del saldo' : '—';
     $('#heroBar').firstElementChild.style.width = (t > 0 ? Math.min(100, s / t * 100) : (s > 0 ? 100 : 0)) + '%';
@@ -1740,31 +1753,40 @@
     openSheet(`
       <div class="preview" style="--c:${cat.color}"><div class="cat-emoji">${esc(cat.emoji)}</div><div><b>${esc(cat.name)}</b><div style="color:var(--muted);font-size:14px">Speso ${aMonth(curMonth)}: ${fmtEUR(cur)}</div></div></div>
       <div class="field">
-        <label for="fAdd">Nuova spesa da aggiungere</label>
+        <label for="fAdd" id="fAddLbl">Nuova spesa da aggiungere</label>
         <input class="text-input big" id="fAdd" inputmode="decimal" autocomplete="off" placeholder="0,00 €">
         <div class="quick">${[5, 10, 20, 50].map(v => `<button type="button" data-q="${v}">+${v} €</button>`).join('')}</div>
       </div>
       <div class="field">
-        <label>Pagato con</label>
+        <label id="fPayLbl">Pagato con</label>
         <div class="seg pay-seg" id="fPay" role="radiogroup">
           <button type="button" role="radio" data-pay="carta">💳 Carta</button>
           <button type="button" role="radio" data-pay="contanti">💵 Contanti</button>
         </div>
       </div>
-      ${isOther ? `<div class="field">
+      ${isOther ? `<div class="field" id="fWhatBox">
         <label for="fWhat">Su cosa li hai spesi?</label>
         <input class="text-input" id="fWhat" maxlength="60" autocomplete="off" placeholder="Es. regalo, farmacia, parrucchiere…">
       </div>` : ''}
+      <button type="button" class="btn" id="fRefund" style="width:100%;margin:0 0 14px">↩️ Rimborso</button>
       <div class="sheet-actions">
         <button class="btn" data-close>Annulla</button>
         <button class="btn primary" id="addOk">Aggiungi</button>
       </div>`);
     const f = $('#fAdd'), what = $('#fWhat');
     let pay = prefs.pay === 'contanti' ? 'contanti' : 'carta';   // ricorda l'ultima scelta
+    let refund = false;   // rimborso: la cifra torna indietro e si toglie dalla spesa della categoria
     const syncPay = () => sheetBody.querySelectorAll('[data-pay]').forEach(b => {
       b.classList.toggle('active', b.dataset.pay === pay);
       b.setAttribute('aria-checked', b.dataset.pay === pay);
     });
+    const syncMode = () => {
+      $('#fAddLbl').textContent = refund ? `Quanto ti hanno rimborsato? (max ${fmtEUR(cur)})` : 'Nuova spesa da aggiungere';
+      $('#fPayLbl').textContent = refund ? 'Rimborsato in' : 'Pagato con';
+      $('#fRefund').textContent = refund ? '← Torna alla spesa' : '↩️ Rimborso';
+      $('#addOk').textContent = refund ? 'Registra rimborso' : 'Aggiungi';
+      if ($('#fWhatBox')) $('#fWhatBox').hidden = refund;
+    };
     syncPay();
     setTimeout(() => f.focus(), 300);
     sheetBody.addEventListener('click', e => {
@@ -1772,10 +1794,22 @@
       if (q) { f.value = fmtNum(parseNum(f.value) + Number(q.dataset.q)); }
       const p = e.target.closest('[data-pay]');
       if (p) { pay = p.dataset.pay; syncPay(); }
+      if (e.target.closest('#fRefund')) {
+        if (!refund && !(cur > 0)) { toast(`Nessuna spesa di ${cat.name} da rimborsare ${aMonth(curMonth)}`); return; }
+        refund = !refund; syncMode(); f.focus();
+      }
     });
     const go = () => {
       const v = parseNum(f.value);
       if (!v) { f.focus(); toast('Scrivi un importo'); return; }
+      if (refund) {
+        if (v > cur + 0.001) { f.focus(); toast(`Puoi rimborsare al massimo ${fmtEUR(cur)}`); return; }
+        setAmount(cat, amountOf(cat) - v);
+        logMove(ensureMonth(), { cat: cat.id, amount: -v, pay, ref: true });
+        closeSheet(); refresh(false);
+        toast(`Rimborso di ${fmtEUR(v)} su ${cat.name} (${pay === 'contanti' ? '💵 contanti' : '💳 carta'})`);
+        return;
+      }
       const note = what ? what.value.trim() : '';
       if (what && !note) { what.focus(); toast('Scrivi su cosa li hai spesi'); return; }
       prefs.pay = pay; savePrefs();
@@ -1785,7 +1819,7 @@
       toast(`${fmtEUR(v)} aggiunti a ${note || cat.name} (${pay})`);
     };
     $('#addOk').addEventListener('click', go);
-    f.addEventListener('keydown', e => { if (e.key === 'Enter') { if (what && !what.value.trim()) what.focus(); else go(); } });
+    f.addEventListener('keydown', e => { if (e.key === 'Enter') { if (!refund && what && !what.value.trim()) what.focus(); else go(); } });
     if (what) what.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   }
 
@@ -2510,6 +2544,17 @@
     const cashSpent = (m.log || []).filter(e => e.cat && e.pay === 'contanti').reduce((a, e) => a + e.amount, 0);
     return Math.min(rem, Math.max(0, round2(incomeOf('contanti', m) - cashSpent)));
   }
+  // Quanto resta del mese su carta e in contanti: in contanti le entrate in contanti meno le spese pagate in contanti
+  // (un rimborso in contanti le fa salire), sulla carta tutto il resto. Per un mese chiuso vale la divisione dell'avanzo.
+  function leftSplit(k) {
+    const m = data.months[k];
+    if (!m) return { carta: 0, contanti: 0 };
+    const r = round2(m.saldo - spentOf(m));
+    if (k < monthKey() && r > 0) { const c = cashOf(k); return { carta: round2(r - c), contanti: c }; }
+    const cashSpent = (m.log || []).filter(e => e.cat && e.pay === 'contanti').reduce((a, e) => a + e.amount, 0);
+    const contanti = round2(incomeOf('contanti', m) - cashSpent);
+    return { carta: round2(r - contanti), contanti };
+  }
   // Parte dell'avanzo in contanti: quella cambiata a mano, se c'è, altrimenti quella calcolata
   function cashOf(k) {
     const a = data.savings.alloc[k];
@@ -2549,6 +2594,13 @@
           carta: w === 'carta' ? mv.amount : -mv.amount, contanti: w === 'contanti' ? mv.amount : -mv.amount,
           label: mv.note || `Spostati ${POCKET[w].name}`,
           sub: `${POCKET[o].icon} ${POCKET[o].short} → ${POCKET[w].icon} ${POCKET[w].short} · ${fmtDate(mv.date)}`,
+        });
+        continue;
+      }
+      if (mv.type === 'adj') {             // riallineamento con la banca: cambia solo il numero
+        list.push({
+          id: mv.id, date: mv.date, adj: true, ...parts(w === 'carta' ? mv.amount : 0, w === 'contanti' ? mv.amount : 0),
+          label: 'Riallineamento', sub: `${mv.to !== undefined ? 'Riallineato a ' + fmtEUR(mv.to) : 'Riallineato'} · ${fmtDate(mv.date)}`,
         });
         continue;
       }
@@ -2592,8 +2644,8 @@
       : m && m.saldo > 0 ? `⏳ Hai già usato tutto il saldo di ${monthOnly(now)}: a fine mese non entrerà nulla`
       : `⏳ Inserisci il saldo di ${monthOnly(now)}: a fine mese quello che avanza entrerà qui`;
 
-    const ins = round2(list.filter(e => !e.tr && e.amount > 0).reduce((a, e) => a + e.amount, 0));
-    const outs = round2(-list.filter(e => !e.tr && e.amount < 0).reduce((a, e) => a + e.amount, 0));
+    const ins = round2(list.filter(e => !e.tr && !e.adj && e.amount > 0).reduce((a, e) => a + e.amount, 0));
+    const outs = round2(-list.filter(e => !e.tr && !e.adj && e.amount < 0).reduce((a, e) => a + e.amount, 0));
     $('#savTiles').innerHTML = `
       <div class="tile"><div class="k">Entrate totali</div><div class="v" style="color:var(--success)">${fmtEUR(ins)}</div><div class="p">avanzi, categorie e versamenti</div></div>
       <div class="tile"><div class="k">Prelievi totali</div><div class="v" style="color:var(--danger)">${fmtEUR(outs)}</div><div class="p">soldi ripresi dai risparmi</div></div>`;
@@ -2696,6 +2748,58 @@
       toast(!out ? `${fmtEUR(v)} versati nei risparmi ${P.name}` : toMonth ? `${fmtEUR(v)} aggiunti al saldo di ${monthOnly(now)}` : `${fmtEUR(v)} prelevati dai risparmi ${P.name}`);
     };
     $('#svOk').addEventListener('click', go);
+    f.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  }
+
+  // Riallinea con la banca: scrivi la cifra vera che hai e l'app corregge solo il numero (non è un prelievo né un versamento)
+  function openAdjustSheet() {
+    const L = savingsLedger();
+    let where = 'carta';
+    openSheet(`
+      <h3>✎ Riallinea i risparmi</h3>
+      <p>Scrivi quanto hai davvero, per esempio la cifra che vedi sul conto in banca. L'app corregge solo il numero: non conta come prelievo né come versamento.</p>
+      <div class="field">
+        <div class="seg pay-seg" id="adjW" role="radiogroup">
+          <button type="button" role="radio" data-adjw="carta">💳 Carta</button>
+          <button type="button" role="radio" data-adjw="contanti">💵 Contanti</button>
+        </div>
+        <div style="font-size:13px;color:var(--muted);margin-top:8px;text-align:center" id="adjNow"></div>
+      </div>
+      <div class="field">
+        <label for="adjAmt" id="adjLbl"></label>
+        <input class="text-input big" id="adjAmt" inputmode="decimal" autocomplete="off" placeholder="0,00 €">
+        <div style="font-size:13px;color:var(--muted);margin-top:8px;text-align:center" id="adjDiff"></div>
+      </div>
+      <div class="sheet-actions">
+        <button class="btn" data-close>Annulla</button>
+        <button class="btn primary" id="adjOk">Riallinea</button>
+      </div>`);
+    const f = $('#adjAmt');
+    const diffTxt = () => {
+      if (!f.value.trim()) { $('#adjDiff').textContent = ''; return; }
+      const d = round2(parseNum(f.value) - L[where]);
+      $('#adjDiff').textContent = Math.abs(d) < 0.005 ? 'Già allineato' : `Correzione: ${d > 0 ? '+ ' + fmtEUR(d) : '− ' + fmtEUR(-d)}`;
+    };
+    const sync = () => {
+      sheetBody.querySelectorAll('[data-adjw]').forEach(b => { b.classList.toggle('active', b.dataset.adjw === where); b.setAttribute('aria-checked', b.dataset.adjw === where); });
+      $('#adjNow').innerHTML = `Adesso l'app dice ${POCKET[where].icon} <b>${fmtSigned(L[where])}</b> ${POCKET[where].name}`;
+      $('#adjLbl').textContent = where === 'carta' ? 'Quanto hai davvero sul conto?' : 'Quanti contanti hai davvero?';
+      f.value = fmtNum(Math.max(0, L[where]));
+      diffTxt();
+    };
+    sync();
+    $('#adjW').addEventListener('click', e => { const b = e.target.closest('[data-adjw]'); if (b) { where = b.dataset.adjw; sync(); } });
+    f.addEventListener('input', diffTxt);
+    setTimeout(() => { f.focus(); f.select(); }, 300);
+    const go = () => {
+      if (!f.value.trim()) { f.focus(); toast('Scrivi la cifra vera'); return; }
+      const v = parseNum(f.value), d = round2(v - L[where]);
+      if (Math.abs(d) < 0.005) { closeSheet(); toast('Era già allineato'); return; }
+      data.savings.moves.push({ id: uid(), type: 'adj', amount: d, to: v, date: todayISO(), note: '', toMonth: null, where });
+      commit(); closeSheet(); refresh();
+      toast(`Risparmi ${POCKET[where].name} riallineati a ${fmtEUR(v)}`);
+    };
+    $('#adjOk').addEventListener('click', go);
     f.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   }
 
@@ -2841,6 +2945,15 @@
       });
       return;
     }
+    if (mv.type === 'adj') {
+      confirmSheet({
+        title: 'Eliminare questo riallineamento?',
+        text: `Correzione di ${mv.amount < 0 ? '− ' + fmtEUR(-mv.amount) : '+ ' + fmtEUR(mv.amount)} ${POCKET[w].icon} ${POCKET[w].name} del ${fmtDate(mv.date)}. Il numero tornerà com'era prima.`,
+        ok: 'Elimina',
+        onOk: () => { data.savings.moves = data.savings.moves.filter(x => x.id !== id); commit(); refresh(); toast('Riallineamento eliminato'); },
+      });
+      return;
+    }
     const out = mv.type === 'out';
     confirmSheet({
       title: `Eliminare questo ${out ? 'prelievo' : 'versamento'}?`,
@@ -2867,6 +2980,7 @@
     if (b && !b.disabled) openSavingsSheet(b.dataset.sv, b.dataset.w);
   });
   $('#savTr').addEventListener('click', openTransferSheet);
+  $('#savFix').addEventListener('click', openAdjustSheet);
   $('#savRows').addEventListener('click', e => {
     const mv = e.target.closest('[data-mv]'), al = e.target.closest('[data-alloc]'), mk = e.target.closest('[data-k]');
     if (mv) openMoveSheet(mv.dataset.mv);
@@ -3053,9 +3167,10 @@
     const base = c ? { emoji: c.emoji, name: c.name, color: c.color } : { ...INC_ROW[e.inc], color: '#D4AF37' };
     const named = c && e.note && e.pay && isOtherCat(c);    // spesa "Altro" con descrizione: la descrizione diventa il titolo
     if (named) base.name = `${c.name}: ${e.note}`;
-    const payTxt = e.pay === "carta" ? "💳 Carta" : e.pay === "contanti" ? "💵 Contanti" : "";
+    const payTxt = e.pay === "carta" ? (e.ref ? "rimborsato su 💳 carta" : "💳 Carta") : e.pay === "contanti" ? (e.ref ? "rimborsato in 💵 contanti" : "💵 Contanti") : "";
     const value = c ? -e.amount : e.amount;           // uscita = segno meno, entrata = segno più
-    const fix = (c && e.amount < 0) || (!c && e.amount < 0) ? 'correzione' : '';
+    if (e.ref && c) base.name = `Rimborso ${c.name}`;
+    const fix = e.ref ? '' : (c && e.amount < 0) || (!c && e.amount < 0) ? 'correzione' : '';
     const sub = e.old ? 'Data non registrata (inserito prima)' : [fmtWhenShort(e.t), payTxt, named ? "" : e.note, fix].filter(Boolean).join(' · ');
     return { ...base, value, sub };
   }
