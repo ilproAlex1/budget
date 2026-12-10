@@ -150,6 +150,7 @@
   .hero.neg .neg-badge { display: inline-block; }
   .inc-left { margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .inc-left b { font-weight: 800; }
+  .inc-left .inc-cover { display: block; white-space: normal; }
   .inc-left.neg b { color: #FF8A80; }
   .hero-bar { height: 10px; border-radius: 99px; background: rgba(242,207,107,.16); overflow: hidden; }
   .hero-bar span { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #B8862B, #F2CF6B); transition: width .45s cubic-bezier(.2,.8,.2,1), background .3s; }
@@ -852,7 +853,7 @@
 
     <div class="section-head"><h2>Movimenti</h2></div>
     <div class="card"><div class="rows" id="savRows"></div></div>
-    <p class="note">Quando un mese finisce, il saldo che non hai speso entra da solo nei risparmi: in contanti vanno le entrate in contanti meno le spese pagate in contanti, il resto va sulla carta (le spese senza metodo contano sulla carta). Tocca un avanzo per cambiare la divisione. Entrano anche le cifre delle categorie segnate come risparmio (come "Risparmio"): puoi cambiarlo toccando l'icona di una categoria. Tocca un prelievo o un versamento per eliminarlo.</p>
+    <p class="note">Quando un mese finisce, il saldo che non hai speso entra da solo nei risparmi: in contanti vanno le entrate in contanti meno le spese pagate in contanti, il resto va sulla carta (le spese senza metodo contano sulla carta). Tocca un avanzo per cambiare la divisione. Se in un mese spendi più di quello che è entrato sulla carta (o in contanti), la differenza la prendono da soli i risparmi su carta (o in contanti). Entrano anche le cifre delle categorie segnate come risparmio (come "Risparmio"): puoi cambiarlo toccando l'icona di una categoria. Tocca un prelievo o un versamento per eliminarlo.</p>
   </section>
 </div>
 
@@ -1009,6 +1010,8 @@
         alloc: Object.fromEntries(Object.entries((s.savings && s.savings.alloc) || {})
           .filter(([k, v]) => /^\d{4}-\d{2}$/.test(k) && Number(v) >= 0).map(([k, v]) => [k, round2(Number(v))])),
         allocInit: !!(s.savings && s.savings.allocInit),
+        // dal mese in cui è arrivata la copertura automatica delle spese oltre le entrate
+        coverFrom: s.savings && /^\d{4}-\d{2}$/.test(s.savings.coverFrom) ? s.savings.coverFrom : null,
       },
       recurring: (Array.isArray(s.recurring) ? s.recurring : [])
         .filter(r => r && Number(r.amount) > 0 && r.catId && /^\d{4}-\d{2}$/.test(r.start))
@@ -1421,9 +1424,11 @@
     $('#hero').classList.toggle('neg', over);
     $('#remainBig').textContent = fmtSigned(r);
     // quanto resta su carta e in contanti (spese e rimborsi compresi), dentro i riquadri delle entrate
-    const ls = leftSplit(curMonth), show = t > 0 || s > 0;
-    [['#leftCarta', ls.carta], ['#leftContanti', ls.contanti]].forEach(([id, v]) => {
-      $(id).innerHTML = show ? `Rimasti <b>${fmtSigned(v)}</b>` : '';
+    // se una delle due è andata sotto zero e l'hanno coperta i risparmi, resta 0 e lo si dice
+    const ls = leftSplit(curMonth), cv = coverOf(curMonth), show = t > 0 || s > 0;
+    [['#leftCarta', 'carta'], ['#leftContanti', 'contanti']].forEach(([id, w]) => {
+      const v = cv[w] > 0 ? Math.max(0, ls[w]) : ls[w];
+      $(id).innerHTML = show ? `Rimasti <b>${fmtSigned(v)}</b>${cv[w] > 0 ? `<span class="inc-cover">🐷 ${fmtEUR(cv[w])} presi dai risparmi</span>` : ''}` : '';
       $(id).classList.toggle('neg', show && v < 0);
     });
     $('#sumSpent').textContent = fmtEUR(s);
@@ -1441,6 +1446,11 @@
     if (t <= 0) {
       html = `<span>👋 Inserisci le entrate di ${monthOnly(curMonth)} (carta o contanti) per iniziare</span>`;
       if (prev && prev.saldo > 0) html += `<button class="mini-btn" id="copyPrev">Usa ${fmtEUR(prev.saldo)} come ${aMonth(prevKey)}</button>`;
+    } else if (cv.amount > 0) {
+      const rem = leftover(curMonth), cash = cashOf(curMonth), closed = curMonth < monthKey();
+      html = `<span>🐷 Hai speso più di quello che è entrato: ${coverTxt(cv)}`
+        + (rem > 0 ? `. ${closed ? 'Nei risparmi sono entrati' : 'Ti restano'} ${fmtEUR(rem)} (💳 ${fmtEUR(rem - cash)} · 💵 ${fmtEUR(cash)})${closed ? '' : ', che a fine mese andranno nei risparmi'}` : '')
+        + '</span>' + (closed && rem > 0 ? '<button class="mini-btn" id="allocNow">Cambia</button>' : '');
     } else if (over) { cls = 'danger'; html = `<span>⚠️ Attenzione: hai superato il saldo di ${fmtEUR(-r)}</span>`; }
     else if (r === 0) html = '<span>🧮 Hai usato tutto il saldo del mese</span>';
     else if (curMonth < monthKey()) {
@@ -1781,7 +1791,7 @@
       b.setAttribute('aria-checked', b.dataset.pay === pay);
     });
     const syncMode = () => {
-      $('#fAddLbl').textContent = refund ? `Quanto ti hanno rimborsato? (max ${fmtEUR(cur)})` : 'Nuova spesa da aggiungere';
+      $('#fAddLbl').textContent = refund ? (cur > 0 ? `Quanto ti hanno rimborsato? (spesi ${fmtEUR(cur)}: quello in più va nel saldo)` : 'Quanto ti hanno rimborsato? (va nel saldo del mese)') : 'Nuova spesa da aggiungere';
       $('#fPayLbl').textContent = refund ? 'Rimborsato in' : 'Pagato con';
       $('#fRefund').textContent = refund ? '← Torna alla spesa' : '↩️ Rimborso';
       $('#addOk').textContent = refund ? 'Registra rimborso' : 'Aggiungi';
@@ -1795,7 +1805,6 @@
       const p = e.target.closest('[data-pay]');
       if (p) { pay = p.dataset.pay; syncPay(); }
       if (e.target.closest('#fRefund')) {
-        if (!refund && !(cur > 0)) { toast(`Nessuna spesa di ${cat.name} da rimborsare ${aMonth(curMonth)}`); return; }
         refund = !refund; syncMode(); f.focus();
       }
     });
@@ -1803,11 +1812,15 @@
       const v = parseNum(f.value);
       if (!v) { f.focus(); toast('Scrivi un importo'); return; }
       if (refund) {
-        if (v > cur + 0.001) { f.focus(); toast(`Puoi rimborsare al massimo ${fmtEUR(cur)}`); return; }
-        setAmount(cat, amountOf(cat) - v);
-        logMove(ensureMonth(), { cat: cat.id, amount: -v, pay, ref: true });
+        // fino a quanto speso si toglie dalla categoria; quello in più entra nel saldo del mese (carta o contanti)
+        const m = ensureMonth(), back = Math.min(v, amountOf(cat)), extra = round2(v - back);
+        const where = pay === 'contanti' ? '💵 contanti' : '💳 carta';
+        if (back > 0) { setAmount(cat, amountOf(cat) - back); logMove(m, { cat: cat.id, amount: -back, pay, ref: true }); }
+        if (extra > 0) { setIncome(m, pay, incomeOf(pay, m) + extra); logMove(m, { inc: pay, amount: extra, note: `Rimborso ${cat.name} oltre la spesa`.slice(0, 60) }); commit(); }
         closeSheet(); refresh(false);
-        toast(`Rimborso di ${fmtEUR(v)} su ${cat.name} (${pay === 'contanti' ? '💵 contanti' : '💳 carta'})`);
+        toast(extra > 0
+          ? `Rimborso di ${fmtEUR(v)}: ${back > 0 ? `${fmtEUR(back)} tolti da ${cat.name}, ` : ''}${fmtEUR(extra)} in più nel saldo (${where})`
+          : `Rimborso di ${fmtEUR(v)} su ${cat.name} (${where})`);
         return;
       }
       const note = what ? what.value.trim() : '';
@@ -2522,8 +2535,38 @@
     contanti: { icon: '💵', name: 'in contanti', short: 'Contanti' },
   };
   const otherPocket = w => (w === 'carta' ? 'contanti' : 'carta');
-  // Avanzo di un mese (saldo non speso); 0 se è stato speso tutto o di più
-  const leftover = k => { const m = data.months[k]; return m ? Math.max(0, round2(m.saldo - spentOf(m))) : 0; };
+  // Dal mese in cui è arrivata questa funzione carta e contanti fanno conto a sé: se in un mese spendi più di quello
+  // che è entrato su carta (o in contanti), la differenza la prendono da soli i risparmi dello stesso tipo.
+  // Conta subito nel mese in corso (se ha entrate) e in ogni mese chiuso da allora. I mesi di prima non cambiano.
+  function coverStart() {
+    if (!data.savings.coverFrom) { data.savings.coverFrom = monthKey(); commit(); }
+    return data.savings.coverFrom;
+  }
+  const coverOn = k => { const now = monthKey(), m = data.months[k]; return !!m && k >= coverStart() && (k < now || (k === now && m.saldo > 0)); };
+  // Quanto resta del mese su carta e in contanti: in contanti le entrate in contanti meno le spese pagate in contanti
+  // (un rimborso in contanti le fa salire), sulla carta tutto il resto (spese con carta, senza metodo, fisse)
+  function pocketLeft(k) {
+    const m = data.months[k];
+    if (!m) return { carta: 0, contanti: 0 };
+    const cashSpent = (m.log || []).filter(e => e.cat && e.pay === 'contanti').reduce((a, e) => a + e.amount, 0);
+    const contanti = round2(incomeOf('contanti', m) - cashSpent);
+    return { carta: round2(m.saldo - spentOf(m) - contanti), contanti };
+  }
+  // Spese oltre le entrate di un mese, prese dai risparmi: quelle su carta dai 💳, quelle in contanti dai 💵
+  function coverOf(k) {
+    if (!coverOn(k)) return { carta: 0, contanti: 0, amount: 0 };
+    const p = pocketLeft(k), carta = Math.max(0, -p.carta), contanti = Math.max(0, -p.contanti);
+    return { carta, contanti, amount: round2(carta + contanti) };
+  }
+  const coverTxt = cv => `${fmtEUR(cv.amount)} presi dai risparmi (${[cv.carta > 0 ? `💳 ${fmtEUR(cv.carta)}` : '', cv.contanti > 0 ? `💵 ${fmtEUR(cv.contanti)}` : ''].filter(Boolean).join(' · ')})`;
+  // Avanzo di un mese (saldo non speso); 0 se è stato speso tutto o di più.
+  // Con la copertura: quello che avanza su carta + quello che avanza in contanti (lo sforamento l'hanno già pagato i risparmi)
+  const leftover = k => {
+    const m = data.months[k];
+    if (!m) return 0;
+    if (coverOn(k)) { const p = pocketLeft(k); return round2(Math.max(0, p.carta) + Math.max(0, p.contanti)); }
+    return Math.max(0, round2(m.saldo - spentOf(m)));
+  };
   // Categorie risparmio: la parte pagata in contanti (registrata col +) va nei contanti, il resto sulla carta
   function savedInCatsSplit(m) {
     let carta = 0, contanti = 0;
@@ -2541,19 +2584,16 @@
   function autoCash(k) {
     const m = data.months[k], rem = leftover(k);
     if (!m || !(rem > 0)) return 0;
-    const cashSpent = (m.log || []).filter(e => e.cat && e.pay === 'contanti').reduce((a, e) => a + e.amount, 0);
-    return Math.min(rem, Math.max(0, round2(incomeOf('contanti', m) - cashSpent)));
+    return Math.min(rem, Math.max(0, pocketLeft(k).contanti));
   }
   // Quanto resta del mese su carta e in contanti: in contanti le entrate in contanti meno le spese pagate in contanti
   // (un rimborso in contanti le fa salire), sulla carta tutto il resto. Per un mese chiuso vale la divisione dell'avanzo.
   function leftSplit(k) {
     const m = data.months[k];
     if (!m) return { carta: 0, contanti: 0 };
-    const r = round2(m.saldo - spentOf(m));
-    if (k < monthKey() && r > 0) { const c = cashOf(k); return { carta: round2(r - c), contanti: c }; }
-    const cashSpent = (m.log || []).filter(e => e.cat && e.pay === 'contanti').reduce((a, e) => a + e.amount, 0);
-    const contanti = round2(incomeOf('contanti', m) - cashSpent);
-    return { carta: round2(r - contanti), contanti };
+    const rem = leftover(k);
+    if (k < monthKey() && rem > 0) { const c = cashOf(k); return { carta: round2(rem - c), contanti: c }; }
+    return pocketLeft(k);
   }
   // Parte dell'avanzo in contanti: quella cambiata a mano, se c'è, altrimenti quella calcolata
   function cashOf(k) {
@@ -2585,6 +2625,8 @@
         const cash = cashOf(k);
         list.push({ alloc: k, date: lastDay(k), ...parts(rem - cash, cash), label: `Avanzo di ${monthOnly(k)}`, sub: `Saldo non speso · ${monthLabel(k)}` });
       }
+      const cv = coverOf(k);
+      if (cv.amount > 0) list.push({ k, date: k < now ? lastDay(k) : todayISO(), ...parts(-cv.carta, -cv.contanti), label: `Spese oltre il saldo di ${monthOnly(k)}`, sub: `Presi dai risparmi · ${monthLabel(k)}` });
     }
     for (const mv of data.savings.moves) {
       const w = mv.where, o = otherPocket(w);
@@ -2638,11 +2680,12 @@
     $('#savPending').innerHTML = '';
 
     const now = monthKey(), m = data.months[now];
-    const rem = m ? round2(m.saldo - spentOf(m)) : 0, nowCash = cashOf(now);
-    $('#savNext').innerHTML = rem > 0
+    const rem = leftover(now), nowCash = cashOf(now), nowCv = coverOf(now);
+    $('#savNext').innerHTML = (rem > 0
       ? `⏳ Se non spendi altro, a fine ${monthOnly(now)} entreranno da soli <b>${fmtEUR(rem)}</b>: 💳 ${fmtEUR(rem - nowCash)} su carta e 💵 ${fmtEUR(nowCash)} in contanti`
       : m && m.saldo > 0 ? `⏳ Hai già usato tutto il saldo di ${monthOnly(now)}: a fine mese non entrerà nulla`
-      : `⏳ Inserisci il saldo di ${monthOnly(now)}: a fine mese quello che avanza entrerà qui`;
+      : `⏳ Inserisci il saldo di ${monthOnly(now)}: a fine mese quello che avanza entrerà qui`)
+      + (nowCv.amount > 0 ? `<br>🐷 Hai speso più di quello che è entrato: ${coverTxt(nowCv)}` : '');
 
     const ins = round2(list.filter(e => !e.tr && !e.adj && e.amount > 0).reduce((a, e) => a + e.amount, 0));
     const outs = round2(-list.filter(e => !e.tr && !e.adj && e.amount < 0).reduce((a, e) => a + e.amount, 0));
